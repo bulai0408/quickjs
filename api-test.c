@@ -3403,6 +3403,46 @@ static void shape_resize_oom(void)
     JS_FreeRuntime(rt);
 }
 
+static void for_in_oom(void)
+{
+    // keep the null-proto shape cached so that boxing 1 fails
+    // before the for-in iterator allocation does
+    static const char setup_code[] =
+        "globalThis.keep = Object.create(null);\n"
+        "globalThis.f = () => { for (var k in 1); };\n"
+        "f();\n";
+    JSValue global_object, func, ret;
+    JSMemoryUsage stats;
+    uint32_t headroom;
+    JSRuntime *rt;
+    JSContext *ctx;
+
+    rt = new_runtime();
+    ctx = JS_NewContext(rt);
+    global_object = JS_GetGlobalObject(ctx);
+
+    ret = eval(ctx, setup_code);
+    assert(!JS_IsException(ret));
+    JS_FreeValue(ctx, ret);
+
+    func = JS_GetPropertyStr(ctx, global_object, "f");
+    assert(JS_IsFunction(ctx, func));
+
+    for (headroom = 0; headroom < 2048; headroom++) {
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        ret = JS_Call(ctx, func, JS_UNDEFINED, 0, NULL);
+        JS_SetMemoryLimit(rt, 0);
+        JS_FreeValue(ctx, ret);
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+
+    JS_FreeValue(ctx, func);
+    JS_FreeValue(ctx, global_object);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
 int main(void)
 {
     cfunctions();
@@ -3467,5 +3507,6 @@ int main(void)
     regexp_last_index_out_of_memory();
     array_species_oom();
     shape_resize_oom();
+    for_in_oom();
     return 0;
 }
